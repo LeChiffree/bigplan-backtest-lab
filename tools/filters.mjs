@@ -150,7 +150,7 @@ export const FILTERS = [
     desc: 'Fiyat bulutun üstündeyse long, altındaysa short girişine izin verir.',
     build(C, S, ctx) {
       const n = S.t.length, c = S.c;
-      const r = C('ichi', () => ctx.calc('ichimoku'));
+      const r = C('ichi', () => ctx.calc('ichimoku', { bt: 1 }));
       const A = r.lines['Senkou A'], B = r.lines['Senkou B'];
       const L = new Uint8Array(n), Sh = new Uint8Array(n);
       for (let i = 0; i < n; i++) {

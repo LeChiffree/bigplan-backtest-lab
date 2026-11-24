@@ -15,6 +15,7 @@ const args = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith
 }));
 const SYM_LIMIT = +args.symbols || 0;
 const OUT = args.out || 'out/pro_data.json';
+const STRICT = !!args.strict;
 const NW = Math.max(2, Math.min(7, cpus().length - 1));
 
 const H = JSON.parse(await readFile(join(BP, 'out', 'homojenlik.json'), 'utf8'));
@@ -176,7 +177,7 @@ for (const st of states) {
 function runWorker(chunk, wi) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./extract_pro_worker.mjs', import.meta.url), {
-      workerData: { symbols: chunk, states, symIndex, tierBySym },
+      workerData: { symbols: chunk, states, symIndex, tierBySym, strict: STRICT },
     });
     let last = Date.now();
     w.on('message', (m) => {

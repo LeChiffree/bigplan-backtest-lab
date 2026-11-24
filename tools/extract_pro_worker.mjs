@@ -7,7 +7,7 @@ import { simulateMulti } from './sim2.mjs';
 import { loadMarketBase, marketView } from './market.mjs';
 import { buildGates } from './filters.mjs';
 
-const { symbols, states, symIndex, tierBySym } = workerData;
+const { symbols, states, symIndex, tierBySym, strict } = workerData;
 const TF_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000, '1d': 86400000, '1w': 604800000 };
 const TFS = ['15m', '1h', '4h', '1d', '1w'];
 
@@ -266,7 +266,7 @@ for (let si = 0; si < symbols.length; si++) {
         const sd = stateData.get(st.key);
         trs.push(new ProTracker(sd, sd.tiers[tier], ci, TF_MS[tf]));
       }
-      try { simulateMulti(spec, ctx, gl, gs, trs); }
+      try { simulateMulti(spec, ctx, gl, gs, trs, { strictEntryStop: !!strict }); }
       catch (e) { errors.push({ symbol, tf, id, msg: 'sim: ' + e.message }); }
     }
     clearMemCache();

@@ -15,11 +15,14 @@ export { FEE, SLIP, SIDE };
 //   gateL[k][i]===1 → k durumunda bar i kapanış sinyaliyle LONG giriş serbest.
 // trackers (opsiyonel): agg2.StateTracker örnekleri; kapanan her işlem
 //   trackers[k].onTrade(r, bars, xt) ile bildirilir.
-export function simulateMulti(spec, ctx, gateL, gateS, trackers) {
+export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
   const S = ctx.S;
   const n = S.t.length;
   const B = spec.load(ctx) || {};
   const K = gateL.length;
+  // Sıkı mod: giriş barının kendi stopuna da bak (canlıda mümkün).
+  // Varsayılan kapalı — eski sonuçlarla birebir karşılaştırma için.
+  const strictEntryStop = !!opts.strictEntryStop;
 
   // otomatik ısınma: en geç geçerli olan seri + pay (sim.mjs birebir)
   let start = spec.warmup || 0;
@@ -74,10 +77,13 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers) {
     const p = S.o[i];
     if (!(p > 0)) return;
     pos[k] = d; entryI[k] = i; entryP[k] = p; entryT[k] = S.t[i];
-    hhA[k] = S.h[i]; llA[k] = S.l[i]; barsHeld[k] = 0; stopP[k] = NaN;
+    // Giriş anında bar i'nin high/low'u henüz bilinmiyor → trailing çapa = giriş fiyatı.
+    hhA[k] = p; llA[k] = p; barsHeld[k] = 0; stopP[k] = NaN;
     if (stopCfg) {
-      if (atrArr) { const a = atrArr[i]; stopP[k] = d === 1 ? p - stopCfg.mult * a : p + stopCfg.mult * a; }
-      else if (natrArr) { const a = natrArr[i]; stopP[k] = d === 1 ? p * (1 - stopCfg.mult * a / 100) : p * (1 + stopCfg.mult * a / 100); }
+      // Giriş anında yalnızca tamamlanmış barın (i-1) ATR/NATR'si bilinir.
+      const pi = i > 0 ? i - 1 : i;
+      if (atrArr) { const a = atrArr[pi]; stopP[k] = d === 1 ? p - stopCfg.mult * a : p + stopCfg.mult * a; }
+      else if (natrArr) { const a = natrArr[pi]; stopP[k] = d === 1 ? p * (1 - stopCfg.mult * a / 100) : p * (1 + stopCfg.mult * a / 100); }
       else if (lvlLong) { stopP[k] = d === 1 ? lvlLong[i] : lvlShort[i]; }
       else if (stopCfg.kind === 'pct') stopP[k] = d === 1 ? p * (1 - stopCfg.pct / 100) : p * (1 + stopCfg.pct / 100);
       if (Number.isNaN(stopP[k])) stopP[k] = NaN;
@@ -96,9 +102,9 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers) {
       if (pos[k] === 0 && pendingEntry[k] !== 0 && i < n - 1) { openPos(k, pendingEntry[k], i); pendingEntry[k] = 0; }
     }
 
-    // 2) bar içi stop (giriş barından sonra)
+    // 2) bar içi stop (giriş barından sonra; sıkı modda giriş barı dahil)
     for (let k = 0; k < K; k++) {
-      if (pos[k] !== 0 && barsHeld[k] >= 1 && !Number.isNaN(stopP[k])) {
+      if (pos[k] !== 0 && (strictEntryStop || barsHeld[k] >= 1) && !Number.isNaN(stopP[k])) {
         const sp = stopP[k];
         if (pos[k] === 1 && l <= sp) closeTrade(k, i, o < sp ? o : sp, 0);
         else if (pos[k] === -1 && h >= sp) closeTrade(k, i, o > sp ? o : sp, 0);

@@ -10,9 +10,9 @@ import numpy as np
 import pandas as pd
 import plotly
 
-BP = r"D:\BigPlan"
-RAW_PATH = os.path.join(BP, "out", "pro_data.json")
-BUNDLE_PATH = os.path.join(BP, "out", "pro_bundle.json")
+BP = os.environ.get("BP_ROOT", r"D:\BigPlan")
+RAW_PATH = os.environ.get("BP_RAW", os.path.join(BP, "out", "pro_data.json"))
+BUNDLE_PATH = os.environ.get("BP_BUNDLE", os.path.join(BP, "out", "pro_bundle.json"))
 PLOTLY_DST = os.path.join(BP, "out", "plotly.min.js")
 SINGLES_DIR = os.path.join(BP, "out", "singles")
 
