@@ -1,5 +1,8 @@
 # BigPlan · Filtre Laboratuvarı PRO & Backtest Dashboard
 
+[Chosen 1m backtest sonuçları](backtest/chosen-1m.md), seçili varyantların eski dashboard ve yeni 1m metriklerini birlikte gösterir.
+
+
 100 indikatör × 6 zaman dilimi (`5m, 15m, 1h, 4h, 1d, 1w`) × **520 Binance USDT-M vadeli işlem sembolü** (`2022-08-01 → 2026-09-08`) üzerinde giriş filtreleri, homojenlik testleri, **ULTRA 10x/15x dayanıklılık senaryosu** ve **$10 Sabit İşlem Kasası PRO Analiz Dashboard'u**.
 
 > **Tüm proje hafızası, metodoloji ve kronolojik karar geçmişi için:** [`PROJECT_MEMORY.md`](./PROJECT_MEMORY.md)
