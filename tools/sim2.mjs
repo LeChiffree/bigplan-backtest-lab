@@ -65,7 +65,9 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
     const t1 = S.t[exitI];
     let r;
     if (pos[k] === 1) r = (exitP * (1 - SIDE)) / (entryP[k] * (1 + SIDE)) - 1;
-    else r = (entryP[k] * (1 - SIDE)) / (exitP * (1 + SIDE)) - 1;
+    // Lineer 1x short getirisi: (satis girisi - alis cikisi) / girisin maliyeti.
+    // Eski entryP/exitP orani, fiyat dusukce getiriyi sisiriyordu.
+    else r = (entryP[k] * (1 - SIDE) - exitP * (1 + SIDE)) / (entryP[k] * (1 + SIDE));
     const fc = fundingCost(ctx.fund, entryT[k], t1);
     r -= pos[k] === 1 ? fc : -fc;
     if (r < -0.999) r = -0.999;
@@ -84,7 +86,11 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
       const pi = i > 0 ? i - 1 : i;
       if (atrArr) { const a = atrArr[pi]; stopP[k] = d === 1 ? p - stopCfg.mult * a : p + stopCfg.mult * a; }
       else if (natrArr) { const a = natrArr[pi]; stopP[k] = d === 1 ? p * (1 - stopCfg.mult * a / 100) : p * (1 + stopCfg.mult * a / 100); }
-      else if (lvlLong) { stopP[k] = d === 1 ? lvlLong[i] : lvlShort[i]; }
+      else if (lvlLong) {
+        // Seviye stopu sinyal barinda (i-1) hesaplanir; emir i acilisinda girer.
+        const li = i > 0 ? i - 1 : i;
+        stopP[k] = d === 1 ? lvlLong[li] : lvlShort[li];
+      }
       else if (stopCfg.kind === 'pct') stopP[k] = d === 1 ? p * (1 - stopCfg.pct / 100) : p * (1 + stopCfg.pct / 100);
       if (Number.isNaN(stopP[k])) stopP[k] = NaN;
     }

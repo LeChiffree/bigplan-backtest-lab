@@ -305,7 +305,7 @@ for (const st of states) {
 
   const old = oldByKey.get(st.key);
   const dNode = await getDailyNode(st.id, st.tf, st.kind);
-  const dret = old ? old.dret : (dNode ? curveToDret(dNode.curve) : roundArr(allT.dayPos.map((p, i) => (p - allT.dayNeg[i]) * 100), 0));
+  const dret = roundArr(allT.dayPos.map((p, i) => Math.round((p - allT.dayNeg[i]) * 100)), 0);
 
   const strat = stratMap.get(st.id) || {};
   const filtersMeta = st.keys.map((k) => {

@@ -219,16 +219,12 @@ for st in D["states"]:
     if not st["posBoth"]:
         st["isCandidate"] = False
         excluded_keys.append((st["key"], round(tot_avg * 100, 2), round(y26_avg * 100, 2)))
-        if st["kind"] != "temel" and not st["isSingle"]:
-            continue
     else:
         st["isCandidate"] = not st["isSingle"]
 
     valid_states.append(st)
 
-active_cells = set(
-    f"{s['id']}|{s['tf']}" for s in valid_states if s.get("isCandidate") and s.get("posBoth")
-)
+active_cells = set(f"{s['id']}|{s['tf']}" for s in valid_states)
 final_states = [s for s in valid_states if f"{s['id']}|{s['tf']}" in active_cells]
 active_ids = sorted(set(s["id"] for s in final_states))
 
