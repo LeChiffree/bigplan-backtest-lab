@@ -2,12 +2,13 @@
 // Her sembol yalnızca kendi ayrık hacim katmanına (Tier 0..6) yazar; üst süreçte kümülatif toplam alınır.
 import { parentPort, workerData } from 'node:worker_threads';
 import { BT_STRATEGIES } from './core.mjs';
-import { makeCtx, clearMemCache } from './dataload.mjs';
+import { makeCtx, clearMemCache, loadMinute, clearMinuteCache } from './dataload.mjs';
 import { simulateMulti } from './sim2.mjs';
 import { loadMarketBase, marketView } from './market.mjs';
 import { buildGates } from './filters.mjs';
 
 const { symbols, states, symIndex, tierBySym, strict } = workerData;
+const USE_MINUTE = process.env.BP_MINUTE !== '0';
 const TF_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000, '1d': 86400000, '1w': 604800000 };
 const TFS = ['15m', '1h', '4h', '1d', '1w'];
 
@@ -70,6 +71,7 @@ function retBinOf(r) {
 function newYear(withCoin) {
   return {
     n: 0, w: 0, sumR: 0, sumLog: 0, durSum: 0, durWin: 0, sumPos: 0, sumNeg: 0,
+    commSum: 0, slipSum: 0, fundSum: 0,
     coin: withCoin ? new Map() : null,
     dow: new Float64Array(7 * 7),
     month: new Float64Array(12 * 7),
@@ -86,6 +88,7 @@ function newYear(withCoin) {
 function newTierAgg(withCoin) {
   return {
     n: 0, w: 0, sumR: 0, sumLog: 0, durSum: 0, durWin: 0, sumPos: 0, sumNeg: 0,
+    commSum: 0, slipSum: 0, fundSum: 0,
     years: Array.from({ length: NY }, () => newYear(withCoin)),
     dayPos: new Float64Array(GD),
     dayNeg: new Float64Array(GD),
@@ -151,7 +154,7 @@ class ProTracker {
     this.ci = ci;
     this.tfMs = tfMs;
   }
-  onTrade(r, bars, xt, side, reason = 2) {
+  onTrade(r, bars, xt, side, reason = 2, entryTs = NaN, audit = null, costs = null) {
     let gd = ((xt - DGRID_START) / 86400000) | 0;
     if (gd < 0) gd = 0;
     else if (gd >= GD) gd = GD - 1;
@@ -162,7 +165,7 @@ class ProTracker {
     const sea = DAY_SEASON[gd];
     const dow = DAY_DOW[gd];
 
-    const entryT = xt - bars * this.tfMs;
+    const entryT = Number.isFinite(entryTs) ? entryTs : xt - bars * this.tfMs;
     const remMs = ((entryT % 86400000) + 86400000) % 86400000;
     const hourBin = (remMs / 10800000) | 0;
 
@@ -178,6 +181,7 @@ class ProTracker {
     const T = this.T;
     T.n++; T.w += win; T.sumR += r; T.sumLog += lr; T.durSum += durH; T.sumPos += pos; T.sumNeg += neg;
     if (win) T.durWin += durH;
+    if (costs) { T.commSum += costs.comm; T.slipSum += costs.slip; T.fundSum += costs.fund; }
     T.dayPos[gd] += pos;
     T.dayNeg[gd] += neg;
     T.dayCnt[gd]++;
@@ -185,6 +189,7 @@ class ProTracker {
     const Y = T.years[y];
     Y.n++; Y.w += win; Y.sumR += r; Y.sumLog += lr; Y.durSum += durH; Y.sumPos += pos; Y.sumNeg += neg;
     if (win) Y.durWin += durH;
+    if (costs) { Y.commSum += costs.comm; Y.slipSum += costs.slip; Y.fundSum += costs.fund; }
 
     addB7(Y.dow, dow, r, lr, durH, pos, neg);
     addB7(Y.month, mon, r, lr, durH, pos, neg);
@@ -224,6 +229,13 @@ for (let si = 0; si < symbols.length; si++) {
   const symbol = symbols[si];
   const ci = symIndex[symbol];
   const tier = tierBySym[symbol] ?? 6;
+  const minute = await loadMinute(symbol);
+  let dataEnd = Infinity;
+  try {
+    const d1 = await makeCtx('1d', symbol);
+    const t1 = d1.S.t;
+    if (t1.length) dataEnd = t1[t1.length - 1] + 86400000;
+  } catch { /* 1d yoksa nominal son kullanılır */ }
 
   for (const tf of TFS) {
     const groups = tfIds[tf];
@@ -266,11 +278,12 @@ for (let si = 0; si < symbols.length; si++) {
         const sd = stateData.get(st.key);
         trs.push(new ProTracker(sd, sd.tiers[tier], ci, TF_MS[tf]));
       }
-      try { simulateMulti(spec, ctx, gl, gs, trs, { strictEntryStop: !!strict }); }
+      try { simulateMulti(spec, ctx, gl, gs, trs, { strictEntryStop: USE_MINUTE ? true : !!strict, minute: USE_MINUTE ? minute : null, dataEnd }); }
       catch (e) { errors.push({ symbol, tf, id, msg: 'sim: ' + e.message }); }
     }
     clearMemCache();
   }
+  clearMinuteCache();
   if (si % 20 === 0 || si === symbols.length - 1) {
     parentPort.postMessage({ type: 'progress', done: si + 1, total: symbols.length, ms: Date.now() - t0 });
   }
@@ -279,6 +292,7 @@ for (let si = 0; si < symbols.length; si++) {
 function serYear(Y) {
   return {
     n: Y.n, w: Y.w, sumR: Y.sumR, sumLog: Y.sumLog, durSum: Y.durSum, durWin: Y.durWin, sumPos: Y.sumPos, sumNeg: Y.sumNeg,
+    commSum: Y.commSum, slipSum: Y.slipSum, fundSum: Y.fundSum,
     coin: Y.coin ? [...Y.coin.entries()] : null,
     dow: Array.from(Y.dow),
     month: Array.from(Y.month),
@@ -295,6 +309,7 @@ function serYear(Y) {
 function serTier(T) {
   return {
     n: T.n, w: T.w, sumR: T.sumR, sumLog: T.sumLog, durSum: T.durSum, durWin: T.durWin, sumPos: T.sumPos, sumNeg: T.sumNeg,
+    commSum: T.commSum, slipSum: T.slipSum, fundSum: T.fundSum,
     years: T.years.map(serYear),
     dayPos: Array.from(T.dayPos),
     dayNeg: Array.from(T.dayNeg),

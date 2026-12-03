@@ -4,7 +4,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { cpus } from 'node:os';
-import { join } from 'node:path';
+import { join, isAbsolute } from 'node:path';
 import { BT_STRATEGIES } from './core.mjs';
 import { FILTERS } from './filters.mjs';
 
@@ -14,6 +14,7 @@ const args = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith
   return [k, v == null ? true : v];
 }));
 const SYM_LIMIT = +args.symbols || 0;
+const ONLY = args.only ? new Set(String(args.only).split(',')) : null;
 const OUT = args.out || 'out/pro_data.json';
 const STRICT = !!args.strict;
 const NW = Math.max(2, Math.min(7, cpus().length - 1));
@@ -98,7 +99,8 @@ for (const s of symbolsAll) {
   tierBySym[s] = t;
 }
 
-const symbols = SYM_LIMIT ? symbolsAll.slice(0, SYM_LIMIT) : symbolsAll;
+const symbols = (SYM_LIMIT ? symbolsAll.slice(0, SYM_LIMIT) : symbolsAll)
+  .filter((s) => !ONLY || ONLY.has(s));
 console.log(`[extract_pro] hücre: ${cells.size}, durum: ${states.length} (ana: ${states.filter((s) => !s.isSingle).length}, tekil: ${states.filter((s) => s.isSingle).length}), sembol: ${symbols.length}, worker: ${NW}`);
 
 const GD = 1500;
@@ -109,6 +111,7 @@ const NRET = 12;
 function newYear(withCoin) {
   return {
     n: 0, w: 0, sumR: 0, sumLog: 0, durSum: 0, durWin: 0, sumPos: 0, sumNeg: 0,
+    commSum: 0, slipSum: 0, fundSum: 0,
     coin: withCoin ? new Map() : null,
     dow: new Float64Array(7 * 7),
     month: new Float64Array(12 * 7),
@@ -124,6 +127,7 @@ function newYear(withCoin) {
 function newTierAgg(withCoin) {
   return {
     n: 0, w: 0, sumR: 0, sumLog: 0, durSum: 0, durWin: 0, sumPos: 0, sumNeg: 0,
+    commSum: 0, slipSum: 0, fundSum: 0,
     years: Array.from({ length: NY }, () => newYear(withCoin)),
     dayPos: new Float64Array(GD),
     dayNeg: new Float64Array(GD),
@@ -144,6 +148,7 @@ function addMap(dst, entries) {
 function mergeTier(dst, src) {
   dst.n += src.n; dst.w += src.w; dst.sumR += src.sumR; dst.sumLog += src.sumLog;
   dst.durSum += src.durSum; dst.durWin += src.durWin; dst.sumPos += src.sumPos; dst.sumNeg += src.sumNeg;
+  dst.commSum += src.commSum || 0; dst.slipSum += src.slipSum || 0; dst.fundSum += src.fundSum || 0;
   addArr(dst.dayPos, src.dayPos);
   addArr(dst.dayNeg, src.dayNeg);
   addArr(dst.dayCnt, src.dayCnt);
@@ -151,6 +156,7 @@ function mergeTier(dst, src) {
     const a = dst.years[y], b = src.years[y];
     a.n += b.n; a.w += b.w; a.sumR += b.sumR; a.sumLog += b.sumLog;
     a.durSum += b.durSum; a.durWin += b.durWin; a.sumPos += b.sumPos; a.sumNeg += b.sumNeg;
+    a.commSum += b.commSum || 0; a.slipSum += b.slipSum || 0; a.fundSum += b.fundSum || 0;
     addArr(a.dow, b.dow);
     addArr(a.month, b.month);
     addArr(a.quarter, b.quarter);
@@ -239,6 +245,7 @@ function formatYear(Y) {
   return {
     n: Y.n, w: Y.w, sumR: r3(Y.sumR), sumLog: r3(Y.sumLog), durSum: r2(Y.durSum), durWin: r2(Y.durWin),
     sumPos: r3(Y.sumPos), sumNeg: r3(Y.sumNeg),
+    commSum: r3(Y.commSum || 0), slipSum: r3(Y.slipSum || 0), fundSum: r3(Y.fundSum || 0),
     dow: roundArr(Y.dow, 3),
     month: roundArr(Y.month, 3),
     quarter: roundArr(Y.quarter, 3),
@@ -320,6 +327,7 @@ for (const st of states) {
   const aggAll = {
     n: allT.n, w: allT.w, sumR: r3(allT.sumR), sumLog: r3(allT.sumLog), durSum: r2(allT.durSum), durWin: r2(allT.durWin),
     sumPos: r3(allT.sumPos), sumNeg: r3(allT.sumNeg),
+    commSum: r3(allT.commSum || 0), slipSum: r3(allT.slipSum || 0), fundSum: r3(allT.fundSum || 0),
     dayPosC,
     dayNegC,
     years: allT.years.map(formatYear),
@@ -396,5 +404,5 @@ const out = {
   errors: errs.slice(0, 30),
 };
 
-await writeFile(join(BP, OUT), JSON.stringify(out));
+await writeFile(isAbsolute(OUT) ? OUT : join(BP, OUT), JSON.stringify(out));
 console.log(`[extract_pro] yazıldı: ${OUT} · durum: ${outStates.length} · posBoth olmayan varyant: ${excludedNeg} · MB: ${(JSON.stringify(out).length / 1048576).toFixed(2)}`);

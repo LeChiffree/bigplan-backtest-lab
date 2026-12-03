@@ -7,7 +7,7 @@
 // SÖZLEŞME: Çıkış sinyalleri HER DURUMDA aynen uygulanır. Filtre yalnızca
 // yeni girişi bloke eder; bloke edilen ters dönüşte pozisyon kapanır ama
 // karşı yönde yeni pozisyon açılmaz (düz kalınır).
-import { fundingCost, FEE, SLIP, SIDE } from './core.mjs';
+import { fundingCost, FEE, SLIP, SIDE, TF_MS } from './core.mjs';
 
 export { FEE, SLIP, SIDE };
 
@@ -23,6 +23,8 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
   // Sıkı mod: giriş barının kendi stopuna da bak (canlıda mümkün).
   // Varsayılan kapalı — eski sonuçlarla birebir karşılaştırma için.
   const strictEntryStop = !!opts.strictEntryStop;
+  const minute = opts.minute || null;
+  const dataEnd = opts.dataEnd || Infinity;
 
   // otomatik ısınma: en geç geçerli olan seri + pay (sim.mjs birebir)
   let start = spec.warmup || 0;
@@ -58,26 +60,58 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
   const barsHeld = new Int32Array(K);
   const pendingExit = new Uint8Array(K);
   const pendingEntry = new Int8Array(K);
+  const missingEntry = new Uint8Array(K);
 
   let errCount = 0, firstErr = null;
 
-  const closeTrade = (k, exitI, exitP, reason = 2) => {
-    const t1 = S.t[exitI];
-    let r;
-    if (pos[k] === 1) r = (exitP * (1 - SIDE)) / (entryP[k] * (1 + SIDE)) - 1;
-    // Lineer 1x short getirisi: (satis girisi - alis cikisi) / girisin maliyeti.
-    // Eski entryP/exitP orani, fiyat dusukce getiriyi sisiriyordu.
-    else r = (entryP[k] * (1 - SIDE) - exitP * (1 + SIDE)) / (entryP[k] * (1 + SIDE));
+  const closeTrade = (k, exitI, exitP, reason = 2, minuteHit = null, terminal = false) => {
+    let t1 = S.t[exitI];
+    let fill = exitP;
+    let coverage = missingEntry[k] ? 'missing_entry_minute' : null;
+    if (minute) {
+      if (minuteHit) {
+        t1 = minuteHit.time;
+        fill = minuteHit.price;
+      } else if (terminal) {
+        const end = Math.min(S.t[exitI] + TF_MS[ctx.tf], dataEnd);
+        const mc = minute.closeBefore(end);
+        if (Number.isFinite(mc)) { fill = mc; t1 = end - 60000; }
+        else coverage = coverage || 'missing_exit_minute';
+      } else {
+        const mo = minute.openAt(S.t[exitI]);
+        if (Number.isFinite(mo)) fill = mo;
+        else coverage = coverage || 'missing_exit_minute';
+      }
+    }
+    // Brüt ve komisyon+kayma sonrası getiri; maliyetler ayrı ayrı raporlanır.
+    let gross, netPre;
+    if (pos[k] === 1) {
+      gross = fill / entryP[k] - 1;
+      netPre = (fill * (1 - SIDE)) / (entryP[k] * (1 + SIDE)) - 1;
+    } else {
+      // Lineer 1x short getirisi: (satis girisi - alis cikisi) / girisin maliyeti.
+      gross = (entryP[k] - fill) / entryP[k];
+      netPre = (entryP[k] * (1 - SIDE) - fill * (1 + SIDE)) / (entryP[k] * (1 + SIDE));
+    }
+    const tradeCost = gross - netPre;
+    const comm = tradeCost * (FEE / SIDE);
+    const slip = tradeCost * (SLIP / SIDE);
     const fc = fundingCost(ctx.fund, entryT[k], t1);
-    r -= pos[k] === 1 ? fc : -fc;
+    const fund = pos[k] === 1 ? fc : -fc;
+    let r = netPre - fund;
     if (r < -0.999) r = -0.999;
-    if (trackers) trackers[k].onTrade(r, exitI - entryI[k], t1, pos[k], reason, entryT[k]);
+    const bars = minute ? (t1 - entryT[k]) / TF_MS[ctx.tf] : exitI - entryI[k];
+    if (trackers) trackers[k].onTrade(r, bars, t1, pos[k], reason, entryT[k],
+      { entryP: entryP[k], exitP: fill, coverage, funding: fund, terminal },
+      { comm, slip, fund, gross, net: r });
     pos[k] = 0; stopP[k] = NaN; barsHeld[k] = 0;
   };
 
   const openPos = (k, d, i) => {
-    const p = S.o[i];
+    const mo = minute ? minute.openAt(S.t[i]) : NaN;
+    const p = minute && Number.isFinite(mo) ? mo : S.o[i];
     if (!(p > 0)) return;
+    missingEntry[k] = minute && !Number.isFinite(mo) ? 1 : 0;
     pos[k] = d; entryI[k] = i; entryP[k] = p; entryT[k] = S.t[i];
     // Giriş anında bar i'nin high/low'u henüz bilinmiyor → trailing çapa = giriş fiyatı.
     hhA[k] = p; llA[k] = p; barsHeld[k] = 0; stopP[k] = NaN;
@@ -112,8 +146,20 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
     for (let k = 0; k < K; k++) {
       if (pos[k] !== 0 && (strictEntryStop || barsHeld[k] >= 1) && !Number.isNaN(stopP[k])) {
         const sp = stopP[k];
-        if (pos[k] === 1 && l <= sp) closeTrade(k, i, o < sp ? o : sp, 0);
-        else if (pos[k] === -1 && h >= sp) closeTrade(k, i, o > sp ? o : sp, 0);
+        if (minute) {
+          const end = Math.min(S.t[i] + TF_MS[ctx.tf], dataEnd);
+          const res = minute.findStop(S.t[i], end, pos[k], sp);
+          if (res.hit) {
+            closeTrade(k, i, res.hit.price, 0, res.hit);
+          } else if (res.missing) {
+            // 1m aralığı eksikse eski TF barı yüksek/düşüğüyle yedekle.
+            if (pos[k] === 1 && l <= sp) closeTrade(k, i, o < sp ? o : sp, 0);
+            else if (pos[k] === -1 && h >= sp) closeTrade(k, i, o > sp ? o : sp, 0);
+          }
+        } else {
+          if (pos[k] === 1 && l <= sp) closeTrade(k, i, o < sp ? o : sp, 0);
+          else if (pos[k] === -1 && h >= sp) closeTrade(k, i, o > sp ? o : sp, 0);
+        }
       }
     }
     // trailing güncellemesi + bar sayacı
@@ -170,7 +216,7 @@ export function simulateMulti(spec, ctx, gateL, gateS, trackers, opts = {}) {
 
   // dönem sonu açık pozisyonlar
   const lastC = S.c[n - 1];
-  for (let k = 0; k < K; k++) if (pos[k] !== 0) closeTrade(k, n - 1, lastC, 3);
+  for (let k = 0; k < K; k++) if (pos[k] !== 0) closeTrade(k, n - 1, lastC, 3, null, true);
 
   return { start, errCount, firstErr, K };
 }

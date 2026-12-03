@@ -12,6 +12,11 @@ const CACHE = join(BP, 'cache', 'series');
 const EXTRA_ROOT = join(DATA_ROOT, 'yeni_coinler');
 const MAGIC = 0x42f10001;
 
+// 1m yürütme arşivi: tools/minute_cache.py tarafından üretilir.
+const MINUTE_CACHE = join(DATA_ROOT, 'm1cache');
+const MINUTE_MAGIC = 0x4D314F33;
+const minuteMem = new Map();
+
 function toF64(arr) {
   const out = new Float64Array(arr.length);
   for (let i = 0; i < arr.length; i++) { const x = arr[i]; out[i] = x == null ? NaN : x; }
@@ -83,6 +88,74 @@ const memCache = new Map();
 
 // Sembol işi bitince seri belleğini bırak (520 sembolde birikimi önler)
 export function clearMemCache() { memCache.clear(); }
+
+/* --------------------------- 1m yürütme görünümü -------------------------- */
+function minuteView(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (dv.getUint32(0, true) !== MINUTE_MAGIC) throw new Error('bad minute magic');
+  const n = dv.getUint32(4, true);
+  const t = new Float64Array(buf.buffer, buf.byteOffset + 8, n);
+  const o = new Float32Array(buf.buffer, buf.byteOffset + 8 + 8 * n, n);
+  const h = new Float32Array(buf.buffer, buf.byteOffset + 8 + 12 * n, n);
+  const l = new Float32Array(buf.buffer, buf.byteOffset + 8 + 16 * n, n);
+  const c = new Float32Array(buf.buffer, buf.byteOffset + 8 + 20 * n, n);
+
+  const lower = (time) => {
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (t[mid] < time) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+  const exact = (arr, time) => {
+    const i = lower(time);
+    return i < n && t[i] === time ? arr[i] : NaN;
+  };
+  return {
+    n, t, open: o, high: h, low: l, close: c,
+    openAt: (time) => exact(o, time),
+    closeAt: (time) => exact(c, time),
+    // [start, end) aralığında dakika dakika stop teması ara.
+    // Dönüş: { missing, hit: {time, price, index} | null }
+    findStop(start, end, side, stop) {
+      let i = lower(start);
+      let missing = i >= n || t[i] !== start;
+      let next = start;
+      for (; i < n && t[i] < end; i++) {
+        if (t[i] !== next) missing = true;
+        next = t[i] + 60000;
+        const hit = side === 1 ? l[i] <= stop : h[i] >= stop;
+        if (hit) {
+          const price = side === 1 ? Math.min(o[i], stop) : Math.max(o[i], stop);
+          return { missing, hit: { time: t[i], price, index: i } };
+        }
+      }
+      if (next < end) missing = true;
+      return { missing, hit: null };
+    },
+    // Verilen zamanın hemen öncesindeki son dakika kapanışı (dönem sonu çıkışı).
+    closeBefore(end) {
+      const i = lower(end) - 1;
+      return i >= 0 ? c[i] : NaN;
+    },
+  };
+}
+
+export async function loadMinute(symbol) {
+  if (minuteMem.has(symbol)) return minuteMem.get(symbol);
+  let view = null;
+  try {
+    const buf = await readFile(join(MINUTE_CACHE, symbol + '.bin'));
+    view = minuteView(buf);
+  } catch {
+    view = null;
+  }
+  minuteMem.set(symbol, view);
+  return view;
+}
+
+export function clearMinuteCache() { minuteMem.clear(); }
 
 async function readBin(tf, symbol) {
   const buf = await readFile(join(CACHE, tf, symbol + '.bin'));

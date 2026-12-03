@@ -174,6 +174,14 @@ for st in D["states"]:
     st["exp10_26"] = round(y26_avg * 10.0, 3)
     st["winDurH"] = round((float(agg.get("durWin") or 0.0)) / w_tot, 2) if w_tot > 0 else None
     st["winRatio"] = round(w_tot / l_tot, 4) if l_tot > 0 else None
+    st["avgHoldH"] = round((float(agg.get("durSum") or 0.0)) / n_tot, 2) if n_tot > 0 else None
+    st["costs"] = {
+        "comm": round(float(agg.get("commSum") or 0.0), 4),
+        "slip": round(float(agg.get("slipSum") or 0.0), 4),
+        "fund": round(float(agg.get("fundSum") or 0.0), 4),
+    }
+    st["costs"]["total"] = round(st["costs"]["comm"] + st["costs"]["slip"] + st["costs"]["fund"], 4)
+    st["costs"]["perTrade"] = round(st["costs"]["total"] / n_tot, 8) if n_tot > 0 else None
 
     agg["years"] = [pack_year(Y) for Y in agg["years"]]
     # coins: [ci, n, w, posC, negC, durHours]
